@@ -25,6 +25,7 @@ from .powfix import fix_unary_pow
 from .budget import CREDIT_LIMIT, PRICING, SAFETY, Budget, worst_case
 from .fallback import fallback_module
 from .images import data_url, object_closeup, png_data_url, to_jpeg, view_sheet, zoomed_views
+from .stretch import stretches_by_edits, stretches_whole_object
 
 SOL = "gpt-6.1-sol"
 ASTRA = "gpt-6-astra"
@@ -300,56 +301,8 @@ def chain_wrapper(fill: float, outline_fit: bool = False) -> str:
 _EXPORT = re.compile(r"export\s+default\s+function\s*(?:[A-Za-z_$][\w$]*\s*)?\(")
 
 
-# A whole-object non-uniform scale in the model's module (see stretches_whole_object).
+# A whole-object non-uniform scale in the model's module: stretches_whole_object (stretch.py).
 _WS_ARG = r"([^,()]+(?:\([^()]*\))?[^,()]*)"
-_WS_FUNC = re.compile(r"function\s+(__asset\w*|generate)\s*\(\s*THREE\s*\)\s*\{")
-
-
-def _ws_body(text: str, start: int) -> str:
-    i = text.index("{", start)
-    depth = 0
-    for k in range(i, len(text)):
-        if text[k] == "{":
-            depth += 1
-        elif text[k] == "}":
-            depth -= 1
-            if depth == 0:
-                return text[i:k + 1]
-    return text[i:]
-
-
-def _ws_writes(body: str, name: str) -> bool:
-    for m in re.finditer(r"\b" + re.escape(name) + r"\.scale\.set\(\s*" + _WS_ARG + r"\s*,\s*" + _WS_ARG + r"\s*,\s*" + _WS_ARG + r"\s*\)", body):
-        if len({x.strip() for x in m.group(1, 2, 3)}) > 1:
-            return True
-    for m in re.finditer(r"\b" + re.escape(name) + r"\.scale\.[xyz]\s*\*?=\s*([^;\n]+)", body):
-        try:
-            if float(m.group(1).strip()) != 1.0:
-                return True
-        except ValueError:
-            return True
-    return bool(re.search(r"\b" + re.escape(name) + r"\.scale\.multiply\w*\(", body))
-
-
-def stretches_whole_object(raw: str) -> bool:
-    """Whether the module scales the object it returns (or the single group added to it) non-uniformly."""
-    if not raw:
-        return False
-    funcs = [(m.group(1), m.start()) for m in _WS_FUNC.finditer(raw)]
-    at = next((s for n, s in funcs if n.startswith("__asset")), None)
-    if at is None:
-        at = next((s for n, s in funcs if n == "generate"), None)
-    if at is None:
-        return False
-    body = _ws_body(raw, at)
-    returns = re.findall(r"\breturn\s+([A-Za-z_$][\w$]*)\s*;", body)
-    if not returns:
-        return False
-    top = returns[-1]
-    if _ws_writes(body, top):
-        return True
-    adds = re.findall(r"\b" + re.escape(top) + r"\.add\(\s*([A-Za-z_$][\w$]*)\s*\)", body)
-    return len(adds) == 1 and _ws_writes(body, adds[0])
 
 
 def _nonuniform_scales(raw: str) -> int:
@@ -1049,6 +1002,7 @@ class Pipeline:
             self.best_so_far = survivors[0].source
             drafts = survivors
             survivors = self.drafts_kept(pool, survivors, plan)
+            kept = list(survivors)  # the draft select's picks, best first (the shipped-module check below falls back to them)
             survivors = [self.merged_pick(pool, drafts, survivors[0]), *survivors[1:]]
             for round_index in range(1, plan.merge_rounds):
                 merged = survivors[0]
@@ -1058,6 +1012,10 @@ class Pipeline:
             survivors = self.run_steps(pool, survivors, routed, steps, 0, len(steps))
             winner = self.select(pool, survivors, set(), 1, FINAL_SELECT_ID)[0]
             winner = self.unstretched(pool, winner)  # no non-uniform scale on the whole object in what is shipped
+            shipped = self.unflagged(winner, [*survivors, *kept, *drafts])  # reject-only: never ship a flagged module
+            if shipped is None:
+                return fallback_module(self.image)
+            winner = shipped
             self.best_so_far = winner.source
             with self.renderer.reserving(OPTIONAL_ROOM):
                 source = self.fitted_last(winner, plan)
@@ -1088,13 +1046,30 @@ class Pipeline:
             if not self.budget.allows([worst_case(call.model, text_chars, images, call.max_output_tokens)], keep_calls=2):
                 break  # the end reserve is released for these calls, 2 calls kept
             fixed = self.modules(pool, [call], [f"fx{request_id}"])[0]
-            if fixed is not None and not stretches_whole_object(fixed.raw) and _nonuniform_scales(fixed.raw) <= _nonuniform_scales(winner.raw):
+            if fixed is not None and not stretches_whole_object(fixed.raw) and not stretches_by_edits(fixed.raw) and \
+                    _nonuniform_scales(fixed.raw) <= _nonuniform_scales(winner.raw):
                 fixed.parent = winner.parent
-                return fixed
+                return fixed  # a rewrite that moves the stretch into the parts' geometry is no fix: the next one is asked
         clean = winner.parent
-        while clean is not None and stretches_whole_object(clean.raw):
+        while clean is not None and (stretches_whole_object(clean.raw) or stretches_by_edits(clean.raw)):
             clean = clean.parent
         return clean if clean is not None else winner
+
+    @staticmethod
+    def unflagged(winner: Candidate, others: list[Candidate]) -> Candidate | None:
+        """Reject-only check of the module to ship: the winner unless it still scales its whole object non-uniformly (a
+        scale on the object, or a per-axis scale of 5% or more given to the geometry of every part), else the newest module
+        of its lineage without that, then the other survivors' lineages and the drafts (the draft select's picks first);
+        None when every one of them has it. It edits no module and makes no call."""
+        seen: set[int] = set()
+        for start in (winner, *others):
+            node = start
+            while node is not None and id(node) not in seen:
+                seen.add(id(node))
+                if not stretches_whole_object(node.raw) and not stretches_by_edits(node.raw):
+                    return node
+                node = node.parent
+        return None
 
     def fitted_last(self, winner: Candidate, plan: StagePlan) -> str:
         if not winner.raw:
@@ -1167,7 +1142,10 @@ def run(image: bytes, seed: int, calls: ModelCalls, renderer: Renderer, plan: St
     except (APIConnectionError, CallFailed, WitnessError, ExchangePending, RenderUnavailable):
         raise
     except Exception:
-        return pipeline.best_so_far or fallback_module(image)
+        shipped = pipeline.best_so_far  # the same reject-only check: a module that stretches its whole object is not shipped
+        if shipped and not stretches_whole_object(shipped) and not stretches_by_edits(shipped):
+            return shipped
+        return fallback_module(image)
 
 
 ROUND_COST = {("gpt-6-astra", "high"): (494, 10313), ("gpt-6.1-sol", "xhigh"): (10712, 9125), ("gpt-6.1-sol", "high"): (748, 9575)}

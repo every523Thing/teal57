@@ -29,3 +29,10 @@ ACTIVE_PLAN = StagePlan(
     render_cap=76,
     keep_dark=True,
 )
+
+
+# rounds 3 and 5: a short guide to which differences from the photo matter most
+from dataclasses import replace as _replace
+from .prompts import PLAYBOOK as _PLAYBOOK
+ACTIVE_PLAN = _replace(ACTIVE_PLAN, steps=tuple(_replace(step, nudge=step.nudge + _PLAYBOOK) if index in (2, 4) else step
+                                               for index, step in enumerate(ACTIVE_PLAN.steps)))
