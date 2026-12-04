@@ -37,3 +37,9 @@ from dataclasses import replace as _replace
 from .prompts import PLAYBOOK as _PLAYBOOK
 ACTIVE_PLAN = _replace(ACTIVE_PLAN, steps=tuple(_replace(step, nudge=step.nudge + _PLAYBOOK) if index in (2, 4) else step
                                                for index, step in enumerate(ACTIVE_PLAN.steps)))
+
+
+# rounds 18-19: two more patch rounds after round 17, as rounds 14-17 (detail nudge, left-only gate); each runs only while its
+# rewrite and gate ask fit the budget at their worst case with the end reserve and two calls kept (pipeline.run_tail); the
+# planner does not see them, so rounds 1-17 are planned and run as before
+ACTIVE_PLAN = _replace(ACTIVE_PLAN, tail=(ACTIVE_PLAN.steps[-1],) * 2)
