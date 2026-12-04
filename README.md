@@ -1,7 +1,7 @@
 # Image-driven Three.js reconstruction
 
 The miner writes a single draft through the competition witness and improves it round after round against the prompt
-image, keeping a change only when the renders get closer, and finishes with detail patches within the limits.
+image, keeping a change only when the renders get closer, and fits its plan to the round's cost limit.
 
 Entry point: `main.py` -> `async generate(image, seed, witness) -> str | None`. The plan is in `miner404/versions.py`.
 
