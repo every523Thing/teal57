@@ -77,18 +77,20 @@ GENERATE_CHAIN = "\n\n".join([
     _GUIDANCE_CHAIN,
 ])
 
+# System text for a photo that shows a long thin object slanting across it (chosen by photo.slanted_long_object, no calls).
+_SLANT_ANCHOR = "- Scale only uniformly:"
+_SLANT = ("- A long thin object that itself runs diagonally across the photo (a utensil, tool, rod, tube or handheld device)\n"
+          "  keeps the slant the photo shows. Build it along X as above, then turn the whole object about the Z axis by the\n"
+          "  angle its long axis makes with the horizontal in the photo, so the end that is higher in the photo is higher in\n"
+          "  the model too, on the same side. Do not slant an object the photo shows level or upright.\n")
+assert GENERATE_CHAIN.count(_SLANT_ANCHOR) == 1
+GENERATE_CHAIN_SLANT = GENERATE_CHAIN.replace(_SLANT_ANCHOR, _SLANT + _SLANT_ANCHOR, 1)
+assert GENERATE_CHAIN_SLANT != GENERATE_CHAIN
+
 TARGET_PROPORTIONS = (TARGET + " Start from the proportions: estimate the width, height and depth of every major part "
                       "relative to the whole object, write them as named constants, and derive every part from them.")
 TARGET_INVENTORY = (TARGET + " Start with a short comment listing every visible part with its count, color and material, "
                     "then build each one in place.")
-TARGET_SILHOUETTE = (TARGET + " Start from the outline: write down the outline the photo shows and the outline the object must have from the side, "
-                     "as named sizes and key points, make the main shapes match those outlines first, and only then add the smaller parts.")
-TARGET_MATERIALS = (TARGET + " Start from the surfaces: for every visible part write down its material and its color as they look under neutral light "
-                    "(base color, metal or not, shiny or matte, the direction of any brushing or grain) as named constants, and build each part with them.")
-TARGET_LAYOUT = (TARGET + " Start from the layout in depth: decide for every part which one is in front of which, how deep each one sits and where the "
-                 "parts touch, write those positions as named constants, and place every part from them.")
-DRAFT_TARGETS = {"plain": TARGET, "proportions": TARGET_PROPORTIONS, "inventory": TARGET_INVENTORY, "silhouette": TARGET_SILHOUETTE,
-                 "materials": TARGET_MATERIALS, "layout": TARGET_LAYOUT}
 
 REWRITE = """Improve the current module so it matches the target more closely. Every visible difference costs points.
 The images above are the target, then the current module close up from the judge's four front cameras in this order:
@@ -237,9 +239,6 @@ _RETURN_ONLY = "Return only the JavaScript module: no Markdown fences, no explan
 _EDIT_STEP = ("In this step you EDIT an existing module: reply in the format the user message asks for (a short list of "
               "differences, then SEARCH/REPLACE edit blocks against the current module), not with a new module.")
 GENERATE_CHAIN_PATCH = GENERATE_CHAIN.replace(_RETURN_ONLY, _EDIT_STEP, 1)
-_REWRITE_STEP = ("In this step you REWRITE an existing module: reply in the format the user message asks for (a short list of "
-                 "differences, then the complete improved module in exactly one ```javascript fenced code block).")
-assert GENERATE_CHAIN.count(_RETURN_ONLY) == 1
 assert GENERATE_CHAIN_PATCH != GENERATE_CHAIN
 
 
@@ -335,11 +334,6 @@ def rewrite_template(kind: str, keep_dark: bool) -> str:
 
 def patch_instructions(instructions: str) -> str:
     return instructions.replace(_RETURN_ONLY, _EDIT_STEP, 1)
-
-
-def rewrite_instructions(instructions: str) -> str:
-    """a full rewrite answers in its own reply format (differences list, then one fenced module), as the user message asks"""
-    return instructions.replace(_RETURN_ONLY, _REWRITE_STEP, 1)
 
 
 TR_SYSTEM = "You read the visible text on a product photo exactly. Reply with JSON only."

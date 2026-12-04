@@ -1,7 +1,7 @@
 # Image-driven Three.js reconstruction
 
-The miner asks the competition witness for first drafts with different focuses, renders them next to the prompt image,
-and rewrites the strongest from an ordered part list with a photo-matching checklist over several rounds.
+The miner writes a single draft through the competition witness and improves it round after round against the prompt
+image, keeping a change only when the renders get closer, and finishes with detail patches within the limits.
 
 Entry point: `main.py` -> `async generate(image, seed, witness) -> str | None`. The plan is in `miner404/versions.py`.
 
